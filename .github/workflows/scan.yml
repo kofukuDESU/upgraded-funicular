@@ -60,7 +60,7 @@ jobs:
           python proxy-pipeline.py \
             --steps "${{ inputs.steps || '1+2' }}" \
             --time-budget "${{ inputs.time_budget || vars.TIME_BUDGET || '85' }}" \
-            --workers 32
+            --workers 48
           rc=$?
           set -e
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
