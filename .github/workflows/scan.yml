@@ -8,7 +8,7 @@ on:
       time_budget:
         description: "Testing time budget (minutes)"
         required: false
-        default: "60"
+        default: "90"
       iran_check:
         description: "Iran reachability gate mode"
         required: false
