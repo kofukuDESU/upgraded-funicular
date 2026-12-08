@@ -2,7 +2,7 @@ name: scan
 
 on:
   schedule:
-    - cron: "0 6 * * *"          
+    - cron: "0 6 * * *"            # daily 06:00 UTC (your setting — kept)
   workflow_dispatch:
     inputs:
       time_budget:
@@ -21,17 +21,18 @@ on:
         default: "1+2+3"
 
 permissions:
-  contents: write                  # allow committing published lists
+  contents: write
 
 concurrency:
   group: scan
-  cancel-in-progress: false        # queue, don't kill a running scan
+  cancel-in-progress: false
 
 jobs:
   scan:
     runs-on: ubuntu-latest
-    # job timeout follows the budget (+15 min overhead). Keep budget <= 345.
-    timeout-minutes: ${{ fromJSON(inputs.time_budget || vars.TIME_BUDGET || '60') + 15 }}
+    # GH expressions have NO arithmetic. Fixed ceiling > --time-budget (60) + overhead.
+    # If you raise the budget above ~60, raise this too (keep <= 345).
+    timeout-minutes: 75
     env:
       IRAN_CHECK: ${{ inputs.iran_check || vars.IRAN_CHECK || 'tcp' }}
       IRAN_RULE: ${{ vars.IRAN_RULE || 'majority' }}
@@ -83,7 +84,7 @@ jobs:
             logs/
 
       - name: Publish lists
-        if: steps.scan.outputs.rc == '0'      # only clean, complete scans
+        if: steps.scan.outputs.rc == '0'
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
