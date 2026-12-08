@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     # GH expressions have NO arithmetic. Fixed ceiling > --time-budget (60) + overhead.
     # If you raise the budget above ~60, raise this too (keep <= 345).
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       IRAN_CHECK: ${{ inputs.iran_check || vars.IRAN_CHECK || 'tcp' }}
       IRAN_RULE: ${{ vars.IRAN_RULE || 'majority' }}
@@ -64,7 +64,7 @@ jobs:
           set +e
           python proxy-pipeline.py \
             --steps "${{ inputs.steps || '1+2+3' }}" \
-            --time-budget "${{ inputs.time_budget || vars.TIME_BUDGET || '60' }}" \
+            --time-budget "${{ inputs.time_budget || vars.TIME_BUDGET || '85' }}" \
             --workers 48
           rc=$?
           set -e
