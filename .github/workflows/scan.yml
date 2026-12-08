@@ -1,0 +1,103 @@
+name: scan
+
+on:
+  schedule:
+    - cron: "0 6 * * *"          
+  workflow_dispatch:
+    inputs:
+      time_budget:
+        description: "Testing time budget (minutes)"
+        required: false
+        default: "60"
+      iran_check:
+        description: "Iran reachability gate mode"
+        required: false
+        type: choice
+        options: [tcp, ping+tcp, ping, off]
+        default: tcp
+      steps:
+        description: "Pipeline steps"
+        required: false
+        default: "1+2+3"
+
+permissions:
+  contents: write                  # allow committing published lists
+
+concurrency:
+  group: scan
+  cancel-in-progress: false        # queue, don't kill a running scan
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    # job timeout follows the budget (+15 min overhead). Keep budget <= 345.
+    timeout-minutes: ${{ fromJSON(inputs.time_budget || vars.TIME_BUDGET || '60') + 15 }}
+    env:
+      IRAN_CHECK: ${{ inputs.iran_check || vars.IRAN_CHECK || 'tcp' }}
+      IRAN_RULE: ${{ vars.IRAN_RULE || 'majority' }}
+      XRAY_VERSION: v26.11.9
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Cache Xray binary
+        uses: actions/cache@v4
+        with:
+          path: bin/
+          key: xray-${{ runner.os }}-${{ env.XRAY_VERSION }}
+
+      - name: Offline self-test
+        run: python proxy-pipeline.py --self-test
+
+      - name: Run scanner
+        id: scan
+        shell: bash
+        run: |
+          set +e
+          python proxy-pipeline.py \
+            --steps "${{ inputs.steps || '1+2+3' }}" \
+            --time-budget "${{ inputs.time_budget || vars.TIME_BUDGET || '60' }}" \
+            --workers 16
+          rc=$?
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "**Scanner exit code:** $rc (0=publishable, 2=partial/zero, 1/130=error)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Scanner exit code: $rc"
+          exit 0
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scan-results
+          retention-days: 14
+          path: |
+            ALIVE/
+            logs/
+
+      - name: Publish lists
+        if: steps.scan.outputs.rc == '0'      # only clean, complete scans
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ALIVE/working.txt ALIVE/enriched.txt
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+          else
+            git commit -m "scan: update lists [skip ci]"
+            git push
+          fi
+
+      - name: Fail on hard error
+        if: steps.scan.outputs.rc != '0' && steps.scan.outputs.rc != '2'
+        run: |
+          echo "Scanner failed hard (rc=${{ steps.scan.outputs.rc }})."
+          exit 1
