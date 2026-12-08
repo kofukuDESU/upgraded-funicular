@@ -1,0 +1,11 @@
+# runtime / generated
+bin/
+logs/
+__pycache__/
+*.pyc
+
+# large source snapshot + partial results (not published)
+ALIVE/all.txt
+ALIVE/*.partial.txt
+
+# NOTE: ALIVE/working.txt and ALIVE/enriched.txt are intentionally tracked.
