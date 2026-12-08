@@ -1,0 +1,46 @@
+# Proxy sources — one URL per line.
+# Lines starting with # are ignored. Blank lines are ignored. Duplicates collapsed.
+# Audited 2026-12-05. Manual custom source and three external endpoints retained.
+
+https://raw.githubusercontent.com/Surfboardv2ray/Proxy-sorter/refs/heads/main/input/proxies.txt
+https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/refs/heads/main/all_configs.txt
+https://raw.githubusercontent.com/mhcfpTopic/config/main/xray_final.txt
+https://www.ermao.net/sub/v2ray/ermao.net
+https://sub.darkpx.workers.dev/all
+https://raw.githubusercontent.com/mohamadfg-dev/telegram-v2ray-configs-collector/refs/heads/main/category/Iran.txt
+https://raw.githubusercontent.com/miladtahanian/Config-Collector/refs/heads/main/mixed_iran.txt
+https://raw.githubusercontent.com/miladtahanian/V2RayCFGDumper/refs/heads/main/sub.txt
+https://raw.githubusercontent.com/barry-far/V2ray-Config/refs/heads/main/All_Configs_Sub.txt
+https://raw.githubusercontent.com/Surfboardv2ray/Proxy-sorter/refs/heads/main/output/IR.txt
+https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/refs/heads/main/Countries/Iran.txt
+https://raw.githubusercontent.com/mheidari98/.proxy/refs/heads/main/all
+https://github.com/Mahdi0024/ProxyCollector/raw/refs/heads/master/sub/proxies.txt
+https://raw.githubusercontent.com/Surfboardv2ray/TGParse/refs/heads/main/configtg.txt
+https://freesocks.org/api/v1/sub/3fccf674962468cfe2fe3512d6b3c94b
+https://raw.githubusercontent.com/HnCgs/HomayounConfigs/main/configs.txt
+https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt
+https://raw.githubusercontent.com/BlueKnightNet/blueknight_net-sub-link/refs/heads/blue-knight-net/BlueKnight.txt
+https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs.txt
+https://raw.githubusercontent.com/itsyebekhe/PSG/main/subscriptions/xray/mix
+https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/refs/heads/main/mtn/sub_1.txt
+https://raw.githubusercontent.com/iampedii/whitedns-sub/refs/heads/main/base64.txt
+https://openproxylist.com/v2ray/rawlist/text
+https://raw.githubusercontent.com/4n0nymou3/multi-proxy-config-fetcher/refs/heads/main/configs/proxy_configs_tested.txt
+https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt
+https://raw.githubusercontent.com/iampedii/whitedns-sub/refs/heads/main/cloudflare-base64.txt
+https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt
+https://raw.githubusercontent.com/v2FreeHub/v2hub-configs/refs/heads/main/Sub-AutoUpdate
+https://raw.githubusercontent.com/luxxuria/harvester/refs/heads/main/speed_tested.txt
+https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/all_sub.txt
+https://raw.githubusercontent.com/ripaojiedian/freenode/main/sub
+https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub
+https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/vless
+https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt
+https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt
+https://raw.githubusercontent.com/CNT-Cafe/Public-Configs/main/%E2%9C%A7%20Public%20Configs
+https://raw.githubusercontent.com/drmikecrypto/PulseConfigs/main/verified/configs_base64.txt
+https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/best.txt
+https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/iran.txt
+https://raw.githubusercontent.com/MahanKenway/Freedom-V2Ray/main/configs/mix.txt
+https://raw.githubusercontent.com/arg9244/V2R-Subs/HEAD/subs/1000/008.txt
+https://raw.githubusercontent.com/ninjastrikers/Nexus-nodes/main/configs/all.txt
