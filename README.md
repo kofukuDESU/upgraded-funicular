@@ -20,7 +20,6 @@ flowchart LR
 |:----:|------|--------|
 | **1** | Source | Fetch subscription URLs (and/or a local `.txt`), decode base64 layers, extract links, dedupe by connection fingerprint |
 | **2** | Iran Gate | Ask check-host.net's Iranian nodes if `host:port` is reachable. **Only PASSing configs go to `working.txt`** |
-| 3 | ~~Enrich~~ | *Removed.* Geo/speed/endpoint testing are gone. |
 
 **Remarks on configs are never changed.**
 
