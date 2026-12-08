@@ -1,8 +1,8 @@
 name: scan
 
 on:
-  #schedule:
-   # - cron: "0 6 * * *"            # daily 06:00 UTC (your setting — kept)
+  # schedule:
+  #   - cron: "0 6 * * *"   # daily 06:00 UTC (your setting — kept)
   workflow_dispatch:
     inputs:
       time_budget:
@@ -16,9 +16,9 @@ on:
         options: [tcp, ping+tcp, ping, off]
         default: tcp
       steps:
-        description: "Pipeline steps"
+        description: "Pipeline steps (only 1 and 2 are valid)"
         required: false
-        default: "1+2+3"
+        default: "1+2"
 
 permissions:
   contents: write
@@ -30,13 +30,14 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    # GH expressions have NO arithmetic. Fixed ceiling > --time-budget (60) + overhead.
-    # If you raise the budget above ~60, raise this too (keep <= 345).
-    timeout-minutes: 90
+    # GH expressions have NO arithmetic. Fixed ceiling > --time-budget (90) + overhead.
+    # If you raise the budget above ~80, raise this too (keep <= 345).
+    timeout-minutes: 120
+
     env:
       IRAN_CHECK: ${{ inputs.iran_check || vars.IRAN_CHECK || 'tcp' }}
       IRAN_RULE: ${{ vars.IRAN_RULE || 'majority' }}
-      XRAY_VERSION: v26.11.9
+
     steps:
       - uses: actions/checkout@v4
 
@@ -48,12 +49,6 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Cache Xray binary
-        uses: actions/cache@v4
-        with:
-          path: bin/
-          key: xray-${{ runner.os }}-${{ env.XRAY_VERSION }}
-
       - name: Offline self-test
         run: python proxy-pipeline.py --self-test
 
@@ -63,9 +58,9 @@ jobs:
         run: |
           set +e
           python proxy-pipeline.py \
-            --steps "${{ inputs.steps || '1+2+3' }}" \
+            --steps "${{ inputs.steps || '1+2' }}" \
             --time-budget "${{ inputs.time_budget || vars.TIME_BUDGET || '85' }}" \
-            --workers 48
+            --workers 32
           rc=$?
           set -e
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
@@ -89,16 +84,15 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ALIVE/working.txt ALIVE/enriched.txt
+          git add ALIVE/working.txt
           if git diff --cached --quiet; then
             echo "No changes to publish."
             exit 0
           fi
           git commit -m "scan: update lists [skip ci]"
-
           # Reconcile with any commits that landed on main during the run.
           # --rebase keeps our scan commit on top of a fast-forwardable history;
-          # --autostash protects any stray unstaged files (e.g. bin/ from cache).
+          # --autostash protects any stray unstaged files.
           for i in 1 2 3; do
             git fetch --quiet origin main
             if git pull --rebase --autostash --quiet origin main; then
