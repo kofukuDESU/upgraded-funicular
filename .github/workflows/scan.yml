@@ -92,10 +92,26 @@ jobs:
           git add ALIVE/working.txt ALIVE/enriched.txt
           if git diff --cached --quiet; then
             echo "No changes to publish."
-          else
-            git commit -m "scan: update lists [skip ci]"
-            git push
+            exit 0
           fi
+          git commit -m "scan: update lists [skip ci]"
+
+          # Reconcile with any commits that landed on main during the run.
+          # --rebase keeps our scan commit on top of a fast-forwardable history;
+          # --autostash protects any stray unstaged files (e.g. bin/ from cache).
+          for i in 1 2 3; do
+            git fetch --quiet origin main
+            if git pull --rebase --autostash --quiet origin main; then
+              if git push; then
+                echo "Pushed on attempt $i."
+                exit 0
+              fi
+            fi
+            echo "Push attempt $i failed; retrying after backoff..."
+            sleep $((i * 5))
+          done
+          echo "Failed to publish after 3 attempts."
+          exit 1
 
       - name: Fail on hard error
         if: steps.scan.outputs.rc != '0' && steps.scan.outputs.rc != '2'
