@@ -1,4 +1,4 @@
-name: scan
+name: CheckHost
 
 on:
   schedule:
@@ -82,28 +82,46 @@ jobs:
         if: steps.scan.outputs.rc == '0'
         shell: bash
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ALIVE/working.txt
-          if git diff --cached --quiet; then
-            echo "No changes to publish."
-            exit 0
-          fi
-          git commit -m "scan: update lists [skip ci]"
-          # Reconcile with any commits that landed on main during the run.
-          # --rebase keeps our scan commit on top of a fast-forwardable history;
-          # --autostash protects any stray unstaged files.
+
+          # Snapshot the freshly generated output so we can re-apply it
+          # on top of whatever main looks like at push time.
+          mkdir -p /tmp/publish
+          cp ALIVE/working.txt /tmp/publish/working.txt
+
           for i in 1 2 3; do
+            echo "== Publish attempt $i =="
+
+            # Drop any partial/conflicted state from a previous attempt
+            # and start clean from the latest main.
+            git rebase --abort 2>/dev/null || true
+            git merge  --abort 2>/dev/null || true
             git fetch --quiet origin main
-            if git pull --rebase --autostash --quiet origin main; then
-              if git push; then
-                echo "Pushed on attempt $i."
-                exit 0
-              fi
+            git reset --hard --quiet origin/main
+
+            # Re-apply our output on top of the (possibly newer) main.
+            mkdir -p ALIVE
+            cp /tmp/publish/working.txt ALIVE/working.txt
+            git add ALIVE/working.txt
+
+            if git diff --cached --quiet; then
+              echo "No changes to publish."
+              exit 0
             fi
+
+            git commit -m "scan: update lists [skip ci]"
+
+            if git push --quiet; then
+              echo "Pushed on attempt $i."
+              exit 0
+            fi
+
             echo "Push attempt $i failed; retrying after backoff..."
             sleep $((i * 5))
           done
+
           echo "Failed to publish after 3 attempts."
           exit 1
 
