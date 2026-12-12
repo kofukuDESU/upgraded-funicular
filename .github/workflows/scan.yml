@@ -2,7 +2,7 @@ name: CheckHost
 
 on:
   schedule:
-     - cron: "21 6 * * *"
+     - cron: "21 20 * * *"
   workflow_dispatch:
     inputs:
       time_budget:
