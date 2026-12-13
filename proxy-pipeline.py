@@ -4,7 +4,6 @@ Pipeline
 1 = Source   : fetch subscription URLs (sub_links.txt) and/or a local config file
 2 = Iran     : check-host.net reachability gate only (no endpoint, no egress,
                no speed test)
-3 = ignored  : not used (enrichment removed)
 Rules
 * A config PASSES if its server address:port is reachable from Iran according
   to check-host.net (mode/rule configurable).
@@ -18,21 +17,21 @@ Opaque schemes (ssr, hysteria, hy, tuic, wireguard, wg, anytls) are retained in
 all.txt but not gated (no address:port to probe).
 Output (./ALIVE and ./logs)
 all.txt / working.txt
-logs/endpoint_checks.txt, parse_failed.txt, summary.json
+logs/endpoint_checks.txt, endpoint_live.jsonl, parse_failed.txt, failed.txt,
+fatal.txt, summary.json
 Exit status 2: partial scan, zero results, or otherwise non-publishable scan.
 Requires: Python 3.10+, requests.
 """
 from __future__ import annotations
-import argparse, base64, ipaddress, json, math, os, re, shutil
-import socket, subprocess, sys, tempfile, threading, time
+import argparse, base64, hashlib, io, ipaddress, json, math, os, re
+import sys, tempfile, threading, time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, redirect_stdout
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
-from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 try:
     import requests
 except ImportError as exc:
@@ -50,7 +49,7 @@ BROWSER_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36")
 HEADERS = {"User-Agent": BROWSER_UA}
 STRICT_PARAMS = False
-STEP_SOURCE, STEP_ENDPOINT, STEP_ENRICH = 1, 2, 3
+STEP_SOURCE, STEP_ENDPOINT = 1, 2
 IS_TTY = sys.stdout.isatty()
 IN_CI = bool(os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"))
 STOP = threading.Event()
@@ -97,11 +96,9 @@ def _check_stop() -> None:
         raise TaskSkipped()
 
 def _uri_id(uri: str) -> str:
-    import hashlib
     return hashlib.sha256(uri.encode("utf-8")).hexdigest()[:16]
 
 def _sha(data: str) -> str:
-    import hashlib
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 def _classify_line(line: str) -> tuple[str, str]:  # ported: force prefixes + testable classification
@@ -121,7 +118,7 @@ def load_urls() -> tuple[list[str], list[str]]:
     if not LINKS_FILE.exists():
         raise FileNotFoundError(f"Links file not found: {LINKS_FILE}")
     urls, links, seen = [], [], set()
-    for raw in LINKS_FILE.read_text(encoding="utf-8").splitlines():
+    for raw in LINKS_FILE.read_text(encoding="utf-8-sig").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or line in seen:
             continue
@@ -193,6 +190,11 @@ def extract_configs(text: str) -> list[str]:
             out.append(uri)
     return out
 
+def clean_inline(line: str) -> list[str]:
+    """Inline links from sub_links.txt: repair, and pull links out of surrounding text."""
+    uri = repair_uri(line)
+    return [uri] if parse_config(uri) else extract_configs(line) or [line]
+
 def fetch_once(url: str) -> tuple[bool, str]:
     try:
         with requests.get(url, headers=HEADERS, proxies=FETCH_PROXIES,
@@ -246,8 +248,8 @@ PARAM_ALIASES = {
     "servername": "sni", "server_name": "sni", "peer": "sni", "fingerprint": "fp",
     "obfsparam": "host", "obfs_param": "host", "obfs-host": "host",
     "alterid": "aid", "alter_id": "aid",
-    "servicename": "servicename", "service_name": "servicename",
-    "headertype": "headertype", "header_type": "headertype", "network": "type",
+    "service_name": "servicename",
+    "header_type": "headertype", "network": "type",
     "allow_insecure": "allowinsecure", "insecure": "allowinsecure",
     "obfs_password": "obfs-password",
     "pinsha256": "pcs", "pinnedpeercertsha256": "pcs", "verifypeercertbyname": "vcn",
@@ -322,7 +324,7 @@ def _vmess_json(payload: str) -> dict | None:
 
 def parse_vmess(uri: str) -> dict | None:
     body, _, fragment = uri.split("://", 1)[1].partition("#")
-    payload, sep, query = body.partition("?")
+    payload, _, query = body.partition("?")
     data = _vmess_json(payload)
     if data is not None:
         network = str(data.get("net") or "tcp")
@@ -333,9 +335,9 @@ def parse_vmess(uri: str) -> dict | None:
         t = str(tls_raw).strip().lower()
         tls = t if t in ("tls", "reality") else ("tls" if _truth(tls_raw) else "")
         known = {"v","ps","add","address","port","id","aid","scy","net","type","host","path",
-                 "tls","sni","alpn","fp","servicename","serviceName","mode","authority",
-                 "allowinsecure","allowInsecure","pbk","sid","spx","extra","pcs","vcn"}
-        dropped = {k.lower() for k in data.keys()} - {k.lower() for k in known}
+                 "tls","sni","alpn","fp","servicename","mode","authority",
+                 "allowinsecure","pbk","sid","spx","extra","pcs","vcn"}
+        dropped = {k.lower() for k in data} - known
         return {"protocol": "vmess",
                 "address": _as_str(data.get("add") or data.get("address")),
                 "port": _safe_int(data.get("port")), "uuid": _as_str(data.get("id")),
@@ -354,12 +356,10 @@ def parse_vmess(uri: str) -> dict | None:
                 "pcs": clean_pins(data.get("pcs")), "vcn": _as_str(data.get("vcn")),
                 "pbk": _as_str(data.get("pbk")), "sid": _as_str(data.get("sid")),
                 "spx": _as_str(data.get("spx")), "extra": data.get("extra"),
-                "_format": "json", "_json": data,
-                "_external_query": query if sep else "", "_dropped": dropped}
+                "_dropped": dropped}
     if "@" in payload:
         p = parse_url_style(uri, "vmess")
         if p:
-            p["_format"] = "uri"
             p["security"] = _q(p["_params"], "scy", "auto")
             p["alterId"] = _safe_int(_q(p["_params"], "aid", "0"))
         return p
@@ -383,7 +383,7 @@ def parse_vmess(uri: str) -> dict | None:
             "allowInsecure": _truth(_q(params, "allowinsecure")),
             "pcs": clean_pins(_q(params, "pcs")), "vcn": _q(params, "vcn"),
             "remark": unquote(fragment) if fragment else _q(params, "remarks"),
-            "_format": "shadowrocket", "_params": params, "_dropped": dropped}
+            "_params": params, "_dropped": dropped}
 
 def parse_url_style(uri: str, protocol: str) -> dict | None:
     try:
@@ -416,7 +416,6 @@ def parse_url_style(uri: str, protocol: str) -> dict | None:
     }
     if protocol in ("hy2", "hysteria2"):
         result["network"] = "hysteria"
-        result["uuid"] = unquote(userinfo)
     if protocol in PLAIN_PROXY_SCHEMES:
         result["username"] = unquote(p.username or "")
         result["password"] = unquote(p.password or "")
@@ -588,8 +587,6 @@ class CheckHostError(Exception):
 @dataclass
 class IranResult:
     verdict: str               # PASS | FAIL | ERROR
-    ping: str = ""
-    tcp: str = ""
     detail: str = ""
     reports: str = ""
 
@@ -665,24 +662,17 @@ def _ch_wait_result(request_id: str, expected: list[str]) -> dict:
         _ch_sleep(CH_POLL_SECONDS)
 
 def _ch_ping_stats(node_result) -> dict:
-    ok = total = 0; rtts = []; ip = None
+    ok = total = 0
     def walk(x):
-        nonlocal ok, total, ip
+        nonlocal ok, total
         if isinstance(x, list):
             if x and isinstance(x[0], str):
                 total += 1
-                if x[0] == "OK":
-                    ok += 1
-                    if len(x) > 1 and isinstance(x[1], (int, float)): rtts.append(x[1])
-                    if len(x) > 2 and isinstance(x[2], str) and not ip: ip = x[2]
+                ok += x[0] == "OK"
             else:
                 for i in x: walk(i)
     walk(node_result)
-    ms = lambda v: round(v * 1000, 1)
-    return {"ok": ok, "total": total, "ip": ip,
-            "avg_ms": ms(sum(rtts) / len(rtts)) if rtts else None,
-            "min_ms": ms(min(rtts)) if rtts else None,
-            "max_ms": ms(max(rtts)) if rtts else None}
+    return {"ok": ok, "total": total}
 
 def _ch_tcp_stats(node_result) -> dict:
     entry = None
@@ -693,13 +683,7 @@ def _ch_tcp_stats(node_result) -> dict:
             elif isinstance(v, list):
                 for i in v: walk(i)
     walk(node_result)
-    if entry is None:
-        return {"connected": False, "time_ms": None, "error": "no data (timeout)", "ip": None}
-    if "time" in entry:
-        return {"connected": True, "time_ms": round(entry["time"] * 1000, 1),
-                "error": None, "ip": entry.get("address")}
-    return {"connected": False, "time_ms": None,
-            "error": entry.get("error", "unknown"), "ip": entry.get("address")}
+    return {"connected": entry is not None and "time" in entry}
 
 def _ch_aggregate(flags, rule) -> str:
     flags = list(flags)
@@ -803,9 +787,8 @@ def iran_reachability(p: dict) -> IranResult:
                 f"{n.split('.')[0]}:{'OK' if s['connected'] else 'X'}" for n, s in tr["per_node"].items()))
             if tr.get("report"): reports.append(tr["report"])
     except CheckHostError as e:
-        return IranResult("ERROR", pv or "", tv or "", f"check-host: {e}", " | ".join(reports))
-    return IranResult(_ch_combine(pv, tv), pv or "", tv or "",
-                      " | ".join(details), " | ".join(reports))
+        return IranResult("ERROR", f"check-host: {e}", " | ".join(reports))
+    return IranResult(_ch_combine(pv, tv), " | ".join(details), " | ".join(reports))
 
 # ---------------- Worker / pipeline ----------------
 @dataclass
@@ -1023,7 +1006,7 @@ def run_source_fetch() -> list[tuple[str, dict]] | None:
         raw_uris.extend(extracted)
     if inline:
         log(f"[Step 1]   {len(inline):5d} configs  (inline links from {LINKS_FILE.name})")
-        raw_uris.extend(inline)
+        raw_uris.extend(u for line in inline for u in clean_inline(line))
     unique, skipped = parse_and_dedupe(raw_uris)
     log(f"[Step 1] Total: {len(raw_uris)}  Unique: {len(unique)}")
     if skipped:
@@ -1064,7 +1047,7 @@ def run_source_custom(path: Path) -> list[tuple[str, dict]] | None:
                          "failed_urls": 0, "skipped": dict(skipped)}
     return configs
 
-def run_iran_check(configs: list[tuple[str, dict]], args: argparse.Namespace) -> list[tuple[str, dict]] | None:
+def run_iran_check(configs: list[tuple[str, dict]], args: argparse.Namespace) -> list[tuple[str, dict]]:
     label = "Step 2 (Iran)"
     log(f"[{label}] Iran reachability gate: mode={IRAN_MODE} rule={IRAN_RULE}")
     # fix: opaque / address-less configs (ssr, wg, tuic, unparseable hy2...) have no
@@ -1168,8 +1151,8 @@ def run_iran_check(configs: list[tuple[str, dict]], args: argparse.Namespace) ->
             _endline()
             log(f"[{label}] Interrupted — cancelling queued tasks.")
             ex.shutdown(wait=False, cancel_futures=True)
-            skipped_budget += max(0, len(testable) - done)
-    complete = not partial_mode and not skipped_budget and not STOP.is_set()
+    skipped_budget += max(0, len(testable) - done)  # includes configs never submitted
+    complete = not partial_mode and not skipped_budget and not failed and not STOP.is_set()
     SUMMARY["scan_complete"] = complete
     SUMMARY["publishable"] = complete and passed > 0
     partial = ALIVE_DIR / "working.partial.txt"
@@ -1212,14 +1195,11 @@ def resolve_steps(args: argparse.Namespace) -> set[int] | None:
         log("CI detected, no --steps given — defaulting to 1+2.")
     else:
         log("Non-interactive and no --steps given.")
-        log("Example:  python proxy_pipeline.py --steps '1+2'")
+        log(f"Example:  python {Path(__file__).name} --steps '1+2'")
         return None
     if STEP_ENDPOINT in steps and STEP_SOURCE not in steps:
         log("ERROR: a source step (1) is required when running tests.")
         return None
-    if STEP_ENRICH in steps:
-        log("Step 3 (enrich) is no longer supported and will be ignored.")
-        steps.discard(STEP_ENRICH)
     return steps
 
 def _resolve_custom_path(arg: str) -> Path:
@@ -1249,11 +1229,8 @@ def run_pipeline(args: argparse.Namespace, steps: set[int]) -> int:
     _CH_CACHE.clear()
     _CH_STATS.clear()
     _CH_LAST = 0.0
-    selected = [ALIVE_DIR / "all.txt", LOG_DIR / "parse_failed.txt", LOG_DIR / "failed.txt",
-                LOG_DIR / "summary.json", LOG_DIR / "fatal.txt", LOG_DIR / "endpoint_checks.txt",
-                LOG_DIR / "endpoint_live.jsonl"]
-    if STEP_ENDPOINT in steps:
-        selected += [ALIVE_DIR / "working.txt"]
+    run_logs = ["parse_failed.txt", "failed.txt", "summary.json", "fatal.txt",
+                "endpoint_checks.txt", "endpoint_live.jsonl"]
     custom = _resolve_custom_path(args.custom_file).resolve() if args.custom_file else None
     interactive_choice = None
     if not args.custom_file and IS_TTY and not IN_CI and not args.steps and not os.environ.get("PROXY_STEPS"):
@@ -1262,14 +1239,13 @@ def run_pipeline(args: argparse.Namespace, steps: set[int]) -> int:
             return 1
         if interactive_choice[0] == "custom" and interactive_choice[1]:
             custom = interactive_choice[1].resolve()
-    for output in selected:
+    for output in (LOG_DIR / name for name in run_logs):  # clear the last run's logs
         try:
             if custom is not None and custom == output.resolve():
                 continue
         except OSError:
             pass
-        if output.parent == LOG_DIR:
-            output.unlink(missing_ok=True)
+        output.unlink(missing_ok=True)
     fetch_proxy = args.fetch_proxy or os.environ.get("FETCH_PROXY") or ""
     if fetch_proxy:
         if fetch_proxy.lower().startswith("socks"):
@@ -1313,13 +1289,56 @@ def run_pipeline(args: argparse.Namespace, steps: set[int]) -> int:
             log(f"Iran nodes ({len(IRAN_NODES)}): {', '.join(IRAN_NODES)}")
         else:
             log("Iran gate is OFF — all configs pass without reachability verification.")
-        result = run_iran_check(current, args)
-        if result is None:
-            return 1
-        current = result
+        current = run_iran_check(current, args)
     write_summary_files(time.time() - pipeline_start)
     log(f"Pipeline complete. Final configs: {len(current)}")
     return 130 if STOP.is_set() else (2 if STEP_ENDPOINT in steps and not SUMMARY.get("publishable") else 0)
+
+def _self_test_inputs(check) -> None:
+    for line in ("Server1: trojan://pw@h.com:443", "trojan://pw@h.com:443 fast node"):
+        check(f"inline cleanup {line}", clean_inline(line) == ["trojan://pw@h.com:443"])
+    q = parse_config(clean_inline("vless://u@h.com:443?type=ws&amp;security=tls")[0])
+    check("inline &amp; keeps TLS", bool(q) and q.get("tls") == "tls")
+    saved = LINKS_FILE
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "links.txt"
+        path.write_text("\ufeff# comment\nhttps://example.com/sub\n", encoding="utf-8")
+        try:
+            globals()["LINKS_FILE"] = path
+            check("BOM ignored", load_urls() == (["https://example.com/sub"], []))
+        finally:
+            globals()["LINKS_FILE"] = saved
+
+def _self_test_publishing(check) -> None:
+    saved = {k: globals()[k] for k in ("ALIVE_DIR", "LOG_DIR", "DEADLINE", "test_worker")}
+    saved_summary = dict(SUMMARY)
+    configs = [(u, parse_config(u)) for u in (f"trojan://pw@h{i}.com:443" for i in range(3))]
+    args = argparse.Namespace(batch_count=1, batch_index=0, limit=0, workers=1)
+    def keeps_old(worker, budget: float | None = None) -> bool:
+        working = ALIVE_DIR / "working.txt"
+        working.write_text("old\n", encoding="utf-8")
+        globals().update(test_worker=worker,
+                         DEADLINE=None if budget is None else time.monotonic() + budget)
+        with redirect_stdout(io.StringIO()):
+            run_iran_check(configs, args)
+        return working.read_text(encoding="utf-8") == "old\n"
+    def slow(_p):
+        time.sleep(0.3)
+        return Outcome(True)
+    def crash(p):
+        if p["address"] != "h0.com":
+            raise RuntimeError("boom")
+        return Outcome(True)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            globals().update(ALIVE_DIR=Path(tmp) / "ALIVE", LOG_DIR=Path(tmp) / "logs")
+            ensure_dirs()
+            check("time budget stop is partial", keeps_old(slow, budget=0.15))
+            check("worker error is partial", keeps_old(crash))
+    finally:
+        globals().update(saved)
+        SUMMARY.clear()
+        SUMMARY.update(saved_summary)
 
 def run_self_test() -> int:
     failures = []
@@ -1401,14 +1420,16 @@ def run_self_test() -> int:
     check("ssr retained opaque", bool(q) and q.get("_opaque") is True)
     ps = _ch_ping_stats([[["OK", 0.04, "1.2.3.4"], ["OK", 0.05, "1.2.3.4"],
                           ["OK", 0.04, "1.2.3.4"], ["OK", 0.06, "1.2.3.4"]]])
-    check("ch ping stats", ps["ok"] == 4 and ps["total"] == 4 and ps["avg_ms"] == 47.5)
+    check("ch ping stats", ps == {"ok": 4, "total": 4})
     ts = _ch_tcp_stats([{"time": 0.03, "address": "1.2.3.4"}])
-    check("ch tcp stats", ts["connected"] and ts["time_ms"] == 30.0)
+    check("ch tcp stats", ts["connected"])
     check("ch tcp no data", not _ch_tcp_stats(None)["connected"])
     check("ch majority", _ch_aggregate([True, True, False], "majority") == "PASS")
     check("ch all", _ch_aggregate([True, False], "all") == "FAIL")
     check("ch combine", _ch_combine("PASS", "PASS") == "PASS" and _ch_combine("PASS", "FAIL") == "FAIL"
           and _ch_combine("ERROR", "PASS") == "ERROR" and _ch_combine(None, "PASS") == "PASS")
+    _self_test_inputs(check)
+    _self_test_publishing(check)
     print("self-test: " + ("OK" if not failures else "FAILED " + ", ".join(failures)))
     return 0 if not failures else 1
 
